@@ -81,7 +81,52 @@
       transform: rotate(-45deg) translate(1px, -1px);
     }
     .task-item {
-      transition: background-color 0.15s ease, opacity 0.15s ease;
+      transition: background-color 0.15s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+    }
+    .task-item.dragging {
+      opacity: 0.55;
+      border-color: #3D6352 !important;
+      box-shadow: 0 6px 16px rgba(43, 41, 39, 0.12);
+    }
+    .drag-handle {
+      cursor: grab;
+      touch-action: none;
+    }
+    .drag-handle:active {
+      cursor: grabbing;
+    }
+    .tag-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.125rem 0.45rem;
+      border-radius: 0.375rem;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+      border-width: 1px;
+      border-style: solid;
+      line-height: 1.4;
+    }
+    .tag-work-task {
+      background-color: #EBF2EE;
+      color: #3D6352;
+      border-color: #C6D9CE;
+    }
+    .tag-learning {
+      background-color: #EEF2FA;
+      color: #3B5A8C;
+      border-color: #CBD6EA;
+    }
+    .tag-side-project {
+      background-color: #FBF3E8;
+      color: #C27D38;
+      border-color: #EAD4B6;
+    }
+    .tag-automation {
+      background-color: #F1EEFA;
+      color: #5B4B8A;
+      border-color: #D6CFEA;
     }
   </style>
 </head>
@@ -148,7 +193,17 @@
               autocomplete="off"
               class="flex-1 bg-linen border border-borderWarm rounded-xl px-4 py-2.5 text-sm text-espresso placeholder-taupe/70 focus:outline-none focus:border-sage focus:bg-cream transition"
             >
-            <div class="flex gap-2">
+            <div class="flex flex-wrap gap-2">
+              <select 
+                id="task-tag-select" 
+                aria-label="Choose Task Type"
+                class="bg-linen border border-borderWarm rounded-xl px-3 py-2.5 text-xs sm:text-sm font-medium text-espresso focus:outline-none focus:border-sage cursor-pointer"
+              >
+                <option value="work-task">Work Task</option>
+                <option value="learning">Learning</option>
+                <option value="side-project">Side Project</option>
+                <option value="automation">Automation</option>
+              </select>
               <select 
                 id="task-group-select" 
                 aria-label="Choose Checklist Group"
@@ -579,9 +634,18 @@
       localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
     }
 
+    // Task type tags (shown as small badges on added tasks)
+    const TASK_TAGS = {
+      'work-task': { label: 'Work Task' },
+      'learning': { label: 'Learning' },
+      'side-project': { label: 'Side Project' },
+      'automation': { label: 'Automation' }
+    };
+
     const addForm = document.getElementById('add-task-form');
     const taskInput = document.getElementById('task-input');
     const groupSelect = document.getElementById('task-group-select');
+    const tagSelect = document.getElementById('task-tag-select');
     const clearCustomDoneBtn = document.getElementById('clear-custom-done-btn');
     const restoreDefaultsBtn = document.getElementById('restore-defaults-btn');
     const exportBtn = document.getElementById('export-btn');
@@ -715,11 +779,26 @@
 
       groupItems.forEach(item => {
         const li = document.createElement('li');
-        li.className = `task-item flex items-start justify-between gap-3 px-3.5 py-2.5 rounded-xl border ${
+        li.dataset.id = item.id;
+        li.className = `task-item flex items-start justify-between gap-2 px-3.5 py-2.5 rounded-xl border ${
           item.completed ? 'bg-linen/60 border-borderWarm/60 opacity-65' : 'bg-linen border-borderWarm hover:border-taupe/50'
         }`;
 
+        const tagInfo = item.tag && TASK_TAGS[item.tag] ? TASK_TAGS[item.tag] : null;
+
         li.innerHTML = `
+          <button
+            type="button"
+            class="drag-handle text-taupe/50 hover:text-taupe p-1 -ml-1 rounded shrink-0 mt-0.5"
+            title="Drag to reorder"
+            aria-label="Drag to reorder"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 pointer-events-none" fill="currentColor" viewBox="0 0 24 24">
+              <circle cx="9" cy="6" r="1.5" /><circle cx="15" cy="6" r="1.5" />
+              <circle cx="9" cy="12" r="1.5" /><circle cx="15" cy="12" r="1.5" />
+              <circle cx="9" cy="18" r="1.5" /><circle cx="15" cy="18" r="1.5" />
+            </svg>
+          </button>
           <label class="flex items-start gap-3 flex-1 cursor-pointer select-none">
             <input 
               type="checkbox" 
@@ -731,7 +810,12 @@
               <span class="text-sm ${item.completed ? 'line-through text-taupe' : 'text-espresso font-medium'} leading-snug block break-words">
                 ${escapeHTML(item.text)}
               </span>
-              ${item.subnote ? `<span class="text-[11px] text-taupe mt-0.5 block">${escapeHTML(item.subnote)}</span>` : ''}
+              ${(item.subnote || tagInfo) ? `
+                <span class="flex flex-wrap items-center gap-2 mt-1">
+                  ${item.subnote ? `<span class="text-[11px] text-taupe">${escapeHTML(item.subnote)}</span>` : ''}
+                  ${tagInfo ? `<span class="tag-badge tag-${item.tag}">${tagInfo.label}</span>` : ''}
+                </span>
+              ` : ''}
             </div>
           </label>
           <button 
@@ -748,6 +832,75 @@
         ul.appendChild(li);
       });
     }
+
+    // Reorder tasks in a group based on the new DOM order
+    function reorderGroup(groupKey, orderedIds) {
+      const groupMap = new Map(tasks.filter(t => t.group === groupKey).map(t => [t.id, t]));
+      const newGroupItems = orderedIds.map(id => groupMap.get(id)).filter(Boolean);
+      if (newGroupItems.length !== groupMap.size) return;
+      let i = 0;
+      tasks = tasks.map(t => t.group === groupKey ? newGroupItems[i++] : t);
+      save();
+    }
+
+    // Pointer-based drag sorting (works with mouse and touch via drag handle)
+    const dragLists = [
+      { ul: document.getElementById('list-custom'), groupKey: 'custom' },
+      { ul: document.getElementById('list-daily'), groupKey: 'daily' },
+      { ul: document.getElementById('list-weekly'), groupKey: 'weekly' },
+      { ul: document.getElementById('list-monthly'), groupKey: 'monthly' }
+    ];
+    let dragState = null;
+
+    dragLists.forEach(({ ul, groupKey }) => {
+      ul.addEventListener('pointerdown', e => {
+        const handle = e.target.closest('.drag-handle');
+        if (!handle) return;
+        if (e.button !== undefined && e.button !== 0) return;
+        const li = handle.closest('li');
+        if (!li) return;
+        e.preventDefault();
+        dragState = { li, ul, groupKey, pointerId: e.pointerId, startY: e.clientY, active: false };
+        try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+      });
+    });
+
+    window.addEventListener('pointermove', e => {
+      if (!dragState || e.pointerId !== dragState.pointerId) return;
+      const { li, ul } = dragState;
+      if (!dragState.active) {
+        if (Math.abs(e.clientY - dragState.startY) < 4) return;
+        dragState.active = true;
+        li.classList.add('dragging');
+        document.body.classList.add('select-none');
+      }
+      e.preventDefault();
+      const siblings = Array.from(ul.children).filter(el => el !== li);
+      const next = siblings.find(el => {
+        const rect = el.getBoundingClientRect();
+        return e.clientY < rect.top + rect.height / 2;
+      });
+      if (next) {
+        if (li.nextElementSibling !== next) ul.insertBefore(li, next);
+      } else if (ul.lastElementChild !== li) {
+        ul.appendChild(li);
+      }
+    }, { passive: false });
+
+    function endDrag(e) {
+      if (!dragState) return;
+      if (e.pointerId !== undefined && e.pointerId !== dragState.pointerId) return;
+      const { li, ul, groupKey, active } = dragState;
+      li.classList.remove('dragging');
+      document.body.classList.remove('select-none');
+      dragState = null;
+      if (!active) return;
+      const orderedIds = Array.from(ul.children).map(el => el.dataset.id).filter(Boolean);
+      reorderGroup(groupKey, orderedIds);
+      showToast('Task order saved');
+    }
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
 
     function render() {
       renderGroupList('custom', 'list-custom', 'badge-custom');
@@ -769,11 +922,13 @@
       if (!text) return;
 
       const group = groupSelect.value;
+      const tag = TASK_TAGS[tagSelect.value] ? tagSelect.value : 'work-task';
       tasks.unshift({
         id: 'task-' + Date.now(),
         group,
         text,
         subnote: group === 'custom' ? 'Added by Vishnu' : 'Custom SOP Check',
+        tag,
         isDefault: false,
         completed: false
       });
@@ -819,6 +974,7 @@
               group: validGroups.includes(item.group) ? item.group : 'custom',
               text: item.text.trim(),
               subnote: item.subnote || '',
+              ...(TASK_TAGS[item.tag] ? { tag: item.tag } : {}),
               isDefault: Boolean(item.isDefault),
               completed: Boolean(item.completed)
             };
